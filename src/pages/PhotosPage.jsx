@@ -110,6 +110,13 @@ export default function PhotosPage() {
 
   useEffect(() => { load() }, [])
 
+  // Reload when the active user changes
+  useEffect(() => {
+    const handler = () => load()
+    window.addEventListener('bitirme:userChanged', handler)
+    return () => window.removeEventListener('bitirme:userChanged', handler)
+  }, [])
+
   const handleUpload = async (e) => {
     const files = Array.from(e.target.files)
     if (!files.length) return

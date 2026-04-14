@@ -1,4 +1,5 @@
 import { NavLink } from 'react-router-dom'
+import UserSwitcher from './UserSwitcher'
 
 const navItems = [
   {
@@ -80,9 +81,9 @@ export default function Sidebar() {
         ))}
       </nav>
 
-      {/* Footer */}
-      <div className="px-5 py-4 border-t border-slate-100">
-        <p className="text-xs text-slate-400">Graduation Project · 2025</p>
+      {/* User switcher */}
+      <div className="px-3 py-3 border-t border-slate-100">
+        <UserSwitcher />
       </div>
     </aside>
   )

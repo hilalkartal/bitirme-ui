@@ -90,6 +90,8 @@ export default function TagsPage() {
       }
     }
     load()
+    window.addEventListener('bitirme:userChanged', load)
+    return () => window.removeEventListener('bitirme:userChanged', load)
   }, [])
 
   // Focus edit input when it appears
