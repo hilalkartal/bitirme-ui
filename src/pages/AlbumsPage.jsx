@@ -1,4 +1,4 @@
-import { useEffect, useState, useCallback } from 'react'
+import { useEffect, useState, useCallback, useMemo } from 'react'
 import {
   listAlbums,
   createAlbum,
@@ -39,6 +39,8 @@ export default function AlbumsPage() {
   const [kickTarget, setKickTarget] = useState(null) // { id, displayName, username, photoCount, photos }
   const [kickAction, setKickAction] = useState(null) // 'delete' | 'copy'
   const [actionError, setActionError] = useState(null)
+  const [allPhotos, setAllPhotos] = useState([])
+  const [openYearAlbum, setOpenYearAlbum] = useState(null) // { year, photos } | null
 
   const currentUserId = getCurrentUserId()
 
@@ -57,16 +59,38 @@ export default function AlbumsPage() {
 
   useEffect(() => { loadAlbums() }, [loadAlbums])
 
+  // Load all photos for year-based virtual albums
+  useEffect(() => {
+    fetchAllPhotos(0, 1000).then((data) => setAllPhotos(data?.content || [])).catch(() => {})
+  }, [])
+
   // Reload when user switches
   useEffect(() => {
     const handler = () => {
       setOpenAlbumId(null)
       setOpenAlbum(null)
+      setOpenYearAlbum(null)
       loadAlbums()
+      fetchAllPhotos(0, 1000).then((data) => setAllPhotos(data?.content || [])).catch(() => {})
     }
     window.addEventListener('bitirme:userChanged', handler)
     return () => window.removeEventListener('bitirme:userChanged', handler)
   }, [loadAlbums])
+
+  // Group photos by year (newest year first)
+  const yearAlbums = useMemo(() => {
+    const map = {}
+    for (const p of allPhotos) {
+      const d = p.exifData?.dateTaken || p.createdAt
+      if (!d) continue
+      const year = new Date(d).getFullYear()
+      if (!map[year]) map[year] = []
+      map[year].push(p)
+    }
+    return Object.entries(map)
+      .sort(([a], [b]) => Number(b) - Number(a))
+      .map(([year, photos]) => ({ year: Number(year), photos }))
+  }, [allPhotos])
 
   const loadAlbumDetail = useCallback(async (id) => {
     try {
@@ -211,8 +235,11 @@ export default function AlbumsPage() {
     <div className="flex-1 flex flex-col min-h-0">
       {/* Header */}
       <div className="px-8 py-5 border-b border-slate-200 bg-white flex items-center gap-4">
-        {openAlbum && (
-          <button onClick={() => setOpenAlbumId(null)} className="text-slate-400 hover:text-slate-600 transition-colors">
+        {(openAlbum || openYearAlbum) && (
+          <button
+            onClick={() => { setOpenAlbumId(null); setOpenYearAlbum(null) }}
+            className="text-slate-400 hover:text-slate-600 transition-colors"
+          >
             <svg className="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
               <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M15 19l-7-7 7-7" />
             </svg>
@@ -220,15 +247,19 @@ export default function AlbumsPage() {
         )}
         <div className="flex-1 min-w-0">
           <h1 className="text-xl font-bold text-slate-800 truncate">
-            {openAlbum ? openAlbum.name : 'Albums'}
+            {openYearAlbum
+              ? String(openYearAlbum.year)
+              : openAlbum ? openAlbum.name : 'Albums'}
           </h1>
           <p className="text-sm text-slate-500 mt-0.5 truncate">
-            {openAlbum
+            {openYearAlbum
+              ? `${openYearAlbum.photos.length} photo${openYearAlbum.photos.length !== 1 ? 's' : ''} · Year album`
+              : openAlbum
               ? `${albumPhotos.length} photo${albumPhotos.length !== 1 ? 's' : ''} · ${openAlbum.albumType === 'COLLABORATIVE' ? 'Collaborative' : 'Private'}${openAlbum.owner ? ` · by @${openAlbum.owner.username}` : ''}`
-              : `${albums.length} album${albums.length !== 1 ? 's' : ''}`}
+              : `${albums.length} album${albums.length !== 1 ? 's' : ''}${yearAlbums.length > 0 ? ` · ${yearAlbums.length} year${yearAlbums.length !== 1 ? 's' : ''}` : ''}`}
           </p>
         </div>
-        {!openAlbum && (
+        {!openAlbum && !openYearAlbum && (
           <button
             onClick={() => setShowCreate(true)}
             className="px-4 py-2 bg-primary-600 text-white text-sm font-medium rounded-lg hover:bg-primary-700 flex items-center gap-2"
@@ -258,71 +289,160 @@ export default function AlbumsPage() {
 
       <div className="flex-1 overflow-y-auto p-8">
         {/* ALBUM LIST VIEW */}
-        {!openAlbum && (
-          <>
-            {albums.length === 0 ? (
-              <div className="flex flex-col items-center justify-center h-64 gap-3">
-                <svg className="w-16 h-16 text-slate-200" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1}
-                    d="M19 11H5m14 0a2 2 0 012 2v6a2 2 0 01-2 2H5a2 2 0 01-2-2v-6a2 2 0 012-2m14 0V9a2 2 0 00-2-2M5 11V9a2 2 0 012-2m0 0V5a2 2 0 012-2h6a2 2 0 012 2v2M7 7h10" />
-                </svg>
-                <p className="text-slate-500 font-medium">No albums yet</p>
-                <p className="text-sm text-slate-400">Create one to organize your photos</p>
-              </div>
-            ) : (
-              <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-5">
-                {albums.map((album) => {
-                  const covers = (album.coverPhotos || []).slice(0, 4)
-                  const mine = album.owner?.id === currentUserId
-                  return (
-                    <button
-                      key={album.id}
-                      onClick={() => setOpenAlbumId(album.id)}
-                      className="text-left group bg-white rounded-2xl overflow-hidden border border-slate-100 shadow-sm hover:shadow-md transition-all"
-                    >
-                      <div className="aspect-video bg-slate-100 grid grid-cols-2 gap-0.5 overflow-hidden">
-                        {covers.length > 0 ? (
-                          covers.map((photo, i) => {
+        {!openAlbum && !openYearAlbum && (
+          <div className="space-y-8">
+            {/* Year-based virtual albums */}
+            {yearAlbums.length > 0 && (
+              <div>
+                <h2 className="text-sm font-semibold text-slate-500 uppercase tracking-wide mb-3">By Year</h2>
+                <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-5">
+                  {yearAlbums.map(({ year, photos }) => {
+                    const covers = photos.slice(0, 4)
+                    return (
+                      <button
+                        key={year}
+                        onClick={() => setOpenYearAlbum({ year, photos })}
+                        className="text-left group bg-white rounded-2xl overflow-hidden border border-indigo-100 shadow-sm hover:shadow-md transition-all"
+                      >
+                        <div className="aspect-video bg-slate-100 grid grid-cols-2 gap-0.5 overflow-hidden">
+                          {covers.length > 0 ? covers.map((photo, i) => {
                             const url = getImageUrl(photo.filePath)
                             return (
                               <div key={i} className="overflow-hidden bg-slate-200">
-                                {url ? (
-                                  <img src={url} alt="" className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300" />
-                                ) : (
-                                  <div className="w-full h-full" />
-                                )}
+                                {url
+                                  ? <img src={url} alt="" className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300" />
+                                  : <div className="w-full h-full" />}
                               </div>
                             )
-                          })
-                        ) : (
-                          <div className="col-span-2 flex items-center justify-center">
-                            <svg className="w-12 h-12 text-slate-200" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1}
-                                d="M19 11H5m14 0a2 2 0 012 2v6a2 2 0 01-2 2H5a2 2 0 01-2-2v-6a2 2 0 012-2m14 0V9a2 2 0 00-2-2M5 11V9a2 2 0 012-2m0 0V5a2 2 0 012-2h6a2 2 0 012 2v2M7 7h10" />
-                            </svg>
-                          </div>
-                        )}
-                      </div>
-                      <div className="px-4 py-3">
-                        <div className="flex items-center gap-2">
-                          <p className="font-semibold text-slate-700 text-sm truncate flex-1">{album.name}</p>
-                          {album.albumType === 'COLLABORATIVE' && (
-                            <span className="text-[10px] px-2 py-0.5 rounded-full bg-primary-50 text-primary-700 font-medium">
-                              Shared
-                            </span>
+                          }) : (
+                            <div className="col-span-2 flex items-center justify-center">
+                              <svg className="w-12 h-12 text-slate-200" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1} d="M8 7V3m8 4V3m-9 8h10M5 21h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v12a2 2 0 002 2z" />
+                              </svg>
+                            </div>
                           )}
                         </div>
-                        <p className="text-xs text-slate-400 mt-0.5 truncate">
-                          {album.photoCount ?? 0} photo{(album.photoCount ?? 0) !== 1 ? 's' : ''}
-                          {!mine && album.owner && ` · by @${album.owner.username}`}
-                        </p>
-                      </div>
-                    </button>
-                  )
-                })}
+                        <div className="px-4 py-3 flex items-center gap-2">
+                          <svg className="w-4 h-4 text-indigo-400 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M8 7V3m8 4V3m-9 8h10M5 21h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v12a2 2 0 002 2z" />
+                          </svg>
+                          <div className="min-w-0">
+                            <p className="font-semibold text-slate-700 text-sm">{year}</p>
+                            <p className="text-xs text-slate-400">{photos.length} photo{photos.length !== 1 ? 's' : ''}</p>
+                          </div>
+                        </div>
+                      </button>
+                    )
+                  })}
+                </div>
               </div>
             )}
-          </>
+
+            {/* User-created albums */}
+            <div>
+              {yearAlbums.length > 0 && (
+                <h2 className="text-sm font-semibold text-slate-500 uppercase tracking-wide mb-3">My Albums</h2>
+              )}
+              {albums.length === 0 ? (
+                <div className="flex flex-col items-center justify-center h-48 gap-3">
+                  <svg className="w-16 h-16 text-slate-200" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1}
+                      d="M19 11H5m14 0a2 2 0 012 2v6a2 2 0 01-2 2H5a2 2 0 01-2-2v-6a2 2 0 012-2m14 0V9a2 2 0 00-2-2M5 11V9a2 2 0 012-2m0 0V5a2 2 0 012-2h6a2 2 0 012 2v2M7 7h10" />
+                  </svg>
+                  <p className="text-slate-500 font-medium">No albums yet</p>
+                  <p className="text-sm text-slate-400">Create one to organize your photos</p>
+                </div>
+              ) : (
+                <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-5">
+                  {albums.map((album) => {
+                    const covers = (album.coverPhotos || []).slice(0, 4)
+                    const mine = album.owner?.id === currentUserId
+                    return (
+                      <button
+                        key={album.id}
+                        onClick={() => setOpenAlbumId(album.id)}
+                        className="text-left group bg-white rounded-2xl overflow-hidden border border-slate-100 shadow-sm hover:shadow-md transition-all"
+                      >
+                        <div className="aspect-video bg-slate-100 grid grid-cols-2 gap-0.5 overflow-hidden">
+                          {covers.length > 0 ? (
+                            covers.map((photo, i) => {
+                              const url = getImageUrl(photo.filePath)
+                              return (
+                                <div key={i} className="overflow-hidden bg-slate-200">
+                                  {url ? (
+                                    <img src={url} alt="" className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300" />
+                                  ) : (
+                                    <div className="w-full h-full" />
+                                  )}
+                                </div>
+                              )
+                            })
+                          ) : (
+                            <div className="col-span-2 flex items-center justify-center">
+                              <svg className="w-12 h-12 text-slate-200" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1}
+                                  d="M19 11H5m14 0a2 2 0 012 2v6a2 2 0 01-2 2H5a2 2 0 01-2-2v-6a2 2 0 012-2m14 0V9a2 2 0 00-2-2M5 11V9a2 2 0 012-2m0 0V5a2 2 0 012-2h6a2 2 0 012 2v2M7 7h10" />
+                              </svg>
+                            </div>
+                          )}
+                        </div>
+                        <div className="px-4 py-3">
+                          <div className="flex items-center gap-2">
+                            <p className="font-semibold text-slate-700 text-sm truncate flex-1">{album.name}</p>
+                            {album.albumType === 'COLLABORATIVE' && (
+                              <span className="text-[10px] px-2 py-0.5 rounded-full bg-primary-50 text-primary-700 font-medium">
+                                Shared
+                              </span>
+                            )}
+                          </div>
+                          <p className="text-xs text-slate-400 mt-0.5 truncate">
+                            {album.photoCount ?? 0} photo{(album.photoCount ?? 0) !== 1 ? 's' : ''}
+                            {!mine && album.owner && ` · by @${album.owner.username}`}
+                          </p>
+                        </div>
+                      </button>
+                    )
+                  })}
+                </div>
+              )}
+            </div>
+          </div>
+        )}
+
+        {/* YEAR ALBUM DETAIL VIEW */}
+        {openYearAlbum && (
+          <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-4">
+            {[...openYearAlbum.photos]
+              .sort((a, b) => {
+                const da = new Date(a.exifData?.dateTaken || a.createdAt || 0).getTime()
+                const db = new Date(b.exifData?.dateTaken || b.createdAt || 0).getTime()
+                return db - da
+              })
+              .map((photo) => {
+                const url = getImageUrl(photo.filePath)
+                return (
+                  <div
+                    key={photo.id}
+                    className="relative aspect-square bg-slate-100 rounded-xl overflow-hidden group border border-slate-100 cursor-pointer"
+                    onClick={() => setSelectedPhoto(photo)}
+                  >
+                    {url ? (
+                      <img src={url} alt={photo.fileName} className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300" />
+                    ) : (
+                      <div className="w-full h-full flex items-center justify-center">
+                        <svg className="w-10 h-10 text-slate-300" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                          <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.5}
+                            d="M4 16l4.586-4.586a2 2 0 012.828 0L16 16m-2-2l1.586-1.586a2 2 0 012.828 0L20 14m-6-6h.01M6 20h12a2 2 0 002-2V6a2 2 0 00-2-2H6a2 2 0 00-2 2v12a2 2 0 002 2z" />
+                        </svg>
+                      </div>
+                    )}
+                    <div className="absolute bottom-0 left-0 right-0 bg-black/40 px-2 py-1 opacity-0 group-hover:opacity-100 transition-opacity">
+                      <p className="text-[10px] text-white truncate">{photo.fileName}</p>
+                    </div>
+                  </div>
+                )
+              })}
+          </div>
         )}
 
         {/* ALBUM DETAIL VIEW */}
@@ -606,10 +726,14 @@ export default function AlbumsPage() {
           onClose={() => setSelectedPhoto(null)}
           onDeleted={async (id) => {
             setSelectedPhoto(null)
+            setAllPhotos((prev) => prev.filter((p) => p.id !== id))
             if (openAlbum) await loadAlbumDetail(openAlbum.id)
+            if (openYearAlbum) setOpenYearAlbum((prev) => prev ? { ...prev, photos: prev.photos.filter((p) => p.id !== id) } : null)
           }}
           onUpdated={(updated) => {
             setAlbumPhotos((prev) => prev.map((ap) => ap.photo?.id === updated.id ? { ...ap, photo: updated } : ap))
+            setAllPhotos((prev) => prev.map((p) => p.id === updated.id ? updated : p))
+            if (openYearAlbum) setOpenYearAlbum((prev) => prev ? { ...prev, photos: prev.photos.map((p) => p.id === updated.id ? updated : p) } : null)
             setSelectedPhoto(updated)
           }}
         />

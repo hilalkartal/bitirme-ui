@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { getImageUrl, updatePhoto, deletePhoto } from '../api/photoApi'
+import { getImageUrl, updatePhoto, deletePhoto, detectLocation } from '../api/photoApi'
 import LocationPicker from './LocationPicker'
 import TagEditor from './TagEditor'
 
@@ -56,11 +56,13 @@ const inputCls = 'w-full text-xs border border-slate-200 rounded-lg px-2.5 py-1.
 export default function PhotoModal({ photo: initialPhoto, onClose, onDeleted, onUpdated }) {
   const [photo, setPhoto]           = useState(initialPhoto)
   const [mode, setMode]             = useState('view')   // 'view' | 'edit'
-  const [saving, setSaving]         = useState(false)
-  const [deleting, setDeleting]     = useState(false)
+  const [saving, setSaving]               = useState(false)
+  const [deleting, setDeleting]           = useState(false)
   const [confirmDelete, setConfirmDelete] = useState(false)
-  const [error, setError]           = useState(null)
-  const [showPicker, setShowPicker] = useState(false)
+  const [error, setError]                 = useState(null)
+  const [showPicker, setShowPicker]       = useState(false)
+  const [detecting, setDetecting]         = useState(false)
+  const [locationCandidates, setLocationCandidates] = useState(null) // null | [] | [{name,latitude,longitude,score}]
 
   // Edit form state — mirrors UpdatePhotoRequest
   const [form, setForm] = useState({
@@ -159,6 +161,27 @@ export default function PhotoModal({ photo: initialPhoto, onClose, onDeleted, on
     setGps('latitude',  lat)
     setGps('longitude', lng)
     setShowPicker(false)
+  }
+
+  // ── Online location detection ────────────────────────────────────────────
+  async function handleDetectLocation() {
+    setDetecting(true)
+    setLocationCandidates(null)
+    setError(null)
+    try {
+      const candidates = await detectLocation(photo.id)
+      setLocationCandidates(candidates || [])
+    } catch (e) {
+      setError(e.message)
+    } finally {
+      setDetecting(false)
+    }
+  }
+
+  function applyCandidate(candidate) {
+    setGps('latitude',  candidate.latitude)
+    setGps('longitude', candidate.longitude)
+    setLocationCandidates(null)
   }
 
   const formatFileSize = (b) => {
@@ -416,6 +439,76 @@ export default function PhotoModal({ photo: initialPhoto, onClose, onDeleted, on
                         ? `📍 ${Number(form.gpsData.latitude).toFixed(5)}, ${Number(form.gpsData.longitude).toFixed(5)}`
                         : 'Pick location on map'}
                     </button>
+
+                    {/* Search location online */}
+                    <button
+                      type="button"
+                      onClick={handleDetectLocation}
+                      disabled={detecting}
+                      className="w-full flex items-center justify-center gap-2 py-2.5 border-2 border-dashed border-indigo-300 text-indigo-600 hover:border-indigo-500 hover:bg-indigo-50 rounded-lg text-xs font-medium transition-colors disabled:opacity-60"
+                    >
+                      {detecting ? (
+                        <>
+                          <svg className="w-4 h-4 animate-spin" fill="none" viewBox="0 0 24 24">
+                            <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4"/>
+                            <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8v8H4z"/>
+                          </svg>
+                          Searching…
+                        </>
+                      ) : (
+                        <>
+                          <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z"/>
+                          </svg>
+                          Search location online
+                        </>
+                      )}
+                    </button>
+
+                    {/* Location candidates panel */}
+                    {locationCandidates !== null && (
+                      <div className="rounded-lg border border-indigo-200 bg-indigo-50 overflow-hidden">
+                        <div className="flex items-center justify-between px-3 py-2 border-b border-indigo-200">
+                          <span className="text-xs font-semibold text-indigo-700">
+                            {locationCandidates.length === 0
+                              ? 'No landmarks detected'
+                              : `${locationCandidates.length} location${locationCandidates.length !== 1 ? 's' : ''} found`}
+                          </span>
+                          <button
+                            onClick={() => setLocationCandidates(null)}
+                            className="text-indigo-400 hover:text-indigo-600 text-sm leading-none"
+                          >×</button>
+                        </div>
+
+                        {locationCandidates.length === 0 ? (
+                          <p className="px-3 py-2 text-xs text-indigo-600">
+                            This photo doesn't contain a recognizable landmark. Try picking the location on the map instead.
+                          </p>
+                        ) : (
+                          <ul>
+                            {locationCandidates.map((c, i) => (
+                              <li key={i}>
+                                <button
+                                  type="button"
+                                  onClick={() => applyCandidate(c)}
+                                  className="w-full text-left px-3 py-2.5 hover:bg-indigo-100 transition-colors border-b border-indigo-100 last:border-0"
+                                >
+                                  <div className="flex items-center justify-between gap-2">
+                                    <span className="text-xs font-medium text-slate-800">{c.name}</span>
+                                    <span className="text-[10px] text-indigo-500 shrink-0">
+                                      {Math.round(c.score * 100)}% match
+                                    </span>
+                                  </div>
+                                  <span className="text-[10px] text-slate-400">
+                                    {c.latitude.toFixed(5)}, {c.longitude.toFixed(5)}
+                                  </span>
+                                </button>
+                              </li>
+                            ))}
+                          </ul>
+                        )}
+                      </div>
+                    )}
                     <div className="grid grid-cols-2 gap-2">
                       <Field label="Latitude">
                         <input type="number" step="any" className={inputCls} value={form.gpsData.latitude} onChange={(e) => setGps('latitude', e.target.value)} />

@@ -68,6 +68,14 @@ export async function removeTag(photoId, photoTagId) {
   return apiJson(`${BASE}/${photoId}/tags/${photoTagId}`, { method: 'DELETE' })
 }
 
+/**
+ * Sends the photo to Google Vision Landmark Detection via the backend.
+ * Returns an array of { name, latitude, longitude, score } candidates.
+ */
+export async function detectLocation(photoId) {
+  return apiJson(`${BASE}/${photoId}/detect-location`, { method: 'POST' })
+}
+
 export async function deletePhoto(id) {
   const res = await apiFetch(`${BASE}/${id}`, { method: 'DELETE' })
   if (!res.ok) throw new Error(`Server error: ${res.status}`)
